@@ -1,30 +1,41 @@
-// Log secret redactor entrypoint: masks API keys, emails and card numbers.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Log secret redactor: masks API tokens, emails and card numbers in order.
+import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 
-const KEY_RE = /(?:sk|pk|mfk)_[A-Za-z0-9_-]{12,}/g;
-const MAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const TOKEN_RE = /(sk|pk|mfk)_[A-Za-z0-9_-]{12,}/g;
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const CARD_RE = /\b(?:\d{4}[- ]?){3}\d{4}\b/g;
 
-function sanitize(text: string): string {
-  return text.replace(KEY_RE, '[KEY]').replace(MAIL_RE, '[EMAIL]').replace(CARD_RE, '[CARD]');
+export function redact(text: string): string {
+  // Fast path: nothing that could match any of the three patterns.
+  if (!/[@_\d]/.test(text)) return text;
+  let out = text.replace(TOKEN_RE, "[KEY]");
+  out = out.replace(EMAIL_RE, "[EMAIL]");
+  out = out.replace(CARD_RE, "[CARD]");
+  return out;
 }
 
-const inputDir = '/input';
-const outputDir = '/output';
-const batch = existsSync(inputDir)
-  ? readdirSync(inputDir).filter((name) => name.endsWith('.in'))
-  : [];
-
-if (batch.length > 0) {
-  mkdirSync(outputDir, { recursive: true });
-  for (const name of batch) {
-    const raw = readFileSync(`${inputDir}/${name}`, 'utf8');
-    writeFileSync(`${outputDir}/${name.replace(/\.in$/, '.out')}`, sanitize(raw));
+function runFiles(): boolean {
+  if (!existsSync("/input")) return false;
+  const names = readdirSync("/input").filter((n) => n.endsWith(".in"));
+  if (names.length === 0) return false;
+  mkdirSync("/output", { recursive: true });
+  for (const name of names) {
+    const raw = readFileSync(`/input/${name}`, "utf8");
+    const target = `/output/${name.slice(0, -3)}.out`;
+    writeFileSync(target, redact(raw));
   }
-} else {
+  return true;
+}
+
+async function runStdin(): Promise<void> {
   const chunks: Buffer[] = [];
-  process.stdin.on('data', (chunk: Buffer) => chunks.push(chunk));
-  process.stdin.on('end', () => {
-    process.stdout.write(sanitize(Buffer.concat(chunks).toString('utf8')));
-  });
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk as Buffer);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  process.stdout.write(redact(raw));
+}
+
+if (!runFiles()) {
+  await runStdin();
 }
